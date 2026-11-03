@@ -28,7 +28,9 @@
 
 /* Private includes ----------------------------------------------------------*/
 /* USER CODE BEGIN Includes */
-
+#include <rtthread.h>
+#include <rtdbg.h>
+#include <rtdevice.h>
 /* USER CODE END Includes */
 
 /* Private typedef -----------------------------------------------------------*/
@@ -72,7 +74,7 @@ int main(void)
 {
 
   /* USER CODE BEGIN 1 */
-
+#ifndef RT_USING_USER_MAIN
   /* USER CODE END 1 */
 
   /* MPU Configuration--------------------------------------------------------*/
@@ -111,13 +113,18 @@ int main(void)
   MX_USB_OTG_HS_PCD_Init();
   MX_SDMMC1_SD_Init();
   /* USER CODE BEGIN 2 */
-  uint8_t result=HAL_OK;
+#endif
+    uint8_t result = HAL_OK;
   /* USER CODE END 2 */
 
   /* Infinite loop */
   /* USER CODE BEGIN WHILE */
     while (1) {
+#ifndef RT_USING_USER_MAIN
         HAL_Delay(1000);
+#else
+        rt_thread_mdelay(1000);
+#endif
         if (result == HAL_OK) {
             HAL_GPIO_TogglePin(LED_BLUE_GPIO_Port, LED_BLUE_Pin);
         }
@@ -244,8 +251,9 @@ void MPU_Config(void)
 void Error_Handler(void)
 {
   /* USER CODE BEGIN Error_Handler_Debug */
-      /* User can add his own implementation to report the HAL error return state */
+          /* User can add his own implementation to report the HAL error return state */
     __disable_irq();
+    rt_kprintf("Error Handle!!!\r\n");
     while (1) {
     }
   /* USER CODE END Error_Handler_Debug */
@@ -261,8 +269,11 @@ void Error_Handler(void)
 void assert_failed(uint8_t *file, uint32_t line)
 {
   /* USER CODE BEGIN 6 */
-      /* User can add his own implementation to report the file name and line number,
-         ex: printf("Wrong parameters value: file %s on line %d\r\n", file, line) */
+          /* User can add his own implementation to report the file name and line number,
+             ex: printf("Wrong parameters value: file %s on line %d\r\n", file, line) */
+#if defined(__RT_THREAD_H__)
+    LOG_W("Wrong parameters value: file %s on line %d\r\n", file, line);
+#endif
   /* USER CODE END 6 */
 }
 #endif /* USE_FULL_ASSERT */

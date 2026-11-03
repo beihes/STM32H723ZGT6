@@ -46,7 +46,9 @@ extern "C" {
 
 /* Exported macro ------------------------------------------------------------*/
 /* USER CODE BEGIN EM */
+    // typedef enum PeripheralErrorEnum :int {
 
+    // }PeripheralErrorEnum;
 /* USER CODE END EM */
 
 /* Exported functions prototypes ---------------------------------------------*/
