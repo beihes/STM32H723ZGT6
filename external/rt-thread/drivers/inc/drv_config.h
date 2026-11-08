@@ -7,7 +7,7 @@
  * Date           Author            Notes
  * 2018-10-30     SummerGift        first version
  */
- 
+
 #ifndef __DRV_CONFIG_H__
 #define __DRV_CONFIG_H__
 
@@ -107,7 +107,7 @@ extern "C" {
 #include "config/dma_config.h"
 #include "config/uart_config.h"
 #include "config/spi_config.h"
-#include "config/qspi_config.h"
+#include "config/octospi_config.h"
 #include "config/adc_config.h"
 #include "config/tim_config.h"
 #include "config/sdio_config.h"

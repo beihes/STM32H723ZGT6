@@ -137,9 +137,35 @@
 #define FINSH_USING_OPTION_COMPLETION
 
 /* DFS: device virtual file system */
+#define RT_USING_DFS
+#define DFS_USING_POSIX
+#define DFS_USING_WORKDIR
+#define DFS_FD_MAX 16
+#define RT_USING_DFS_V1
+#define DFS_FILESYSTEMS_MAX 4
+#define DFS_FILESYSTEM_TYPES_MAX 4
+#define RT_USING_DFS_ELMFAT
+/*
+#define RT_USING_DEVICE_OPS
+#define RT_USING_DFS_ELMFAT
+*/
 
+/* elm-chan's FatFs, Generic FAT Filesystem Module */
+
+#define RT_DFS_ELM_CODE_PAGE 437
+#define RT_DFS_ELM_WORD_ACCESS
+#define RT_DFS_ELM_USE_LFN_3
+#define RT_DFS_ELM_USE_LFN 3
+#define RT_DFS_ELM_LFN_UNICODE_2
+#define RT_DFS_ELM_LFN_UNICODE 2
+#define RT_DFS_ELM_MAX_LFN 255
+#define RT_DFS_ELM_DRIVES 2
+#define RT_DFS_ELM_MAX_SECTOR_SIZE 4096
+#define RT_DFS_ELM_USE_ERASE
+#define RT_DFS_ELM_REENTRANT
+#define RT_DFS_ELM_MUTEX_TIMEOUT 3000
 /* end of DFS: device virtual file system */
-
+#define RT_USING_DFS_DEVFS
 /* Device Drivers */
 
 #define RT_USING_DEVICE_IPC
@@ -151,6 +177,11 @@
 #define RT_USING_SERIAL_V1
 #define RT_SERIAL_RB_BUFSZ 128
 #define RT_USING_SPI
+#define RT_USING_QSPI
+#define RT_USING_SFUD
+#define RT_SFUD_USING_SFDP
+#define RT_SFUD_USING_FLASH_INFO_TABLE
+#define RT_SFUD_USING_QSPI
 #define RT_USING_PIN
 /* end of Device Drivers */
 

@@ -8,6 +8,7 @@ set(MX_Defines_Syms
 	STM32H723xx 
 	STM32_THREAD_SAFE_STRATEGY=2
     $<$<CONFIG:Debug>:DEBUG>
+    _POSIX_C_SOURCE=1
 )
 
 # STM32CubeMX generated include paths

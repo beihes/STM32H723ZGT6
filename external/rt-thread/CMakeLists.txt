@@ -36,8 +36,23 @@ list(FILTER rt_thread_CPU_SOURCES EXCLUDE REGEX
     "/(divsi3\\.S|mpu\\.c)$"
 )
 
+file(GLOB_RECURSE rt_thread_DFS_INCLUDE CONFIGURE_DEPENDS
+    "${CMAKE_CURRENT_SOURCE_DIR}/rt-thread/components/dfs/dfs_v1/filesystems/devfs"
+	"${CMAKE_CURRENT_SOURCE_DIR}/rt-thread/components/dfs/dfs_v1/filesystems/elmfat"
+    "${CMAKE_CURRENT_SOURCE_DIR}/rt-thread/components/dfs/dfs_v1/include"
+)
+
+file(GLOB_RECURSE rt_thread_DFS_SOURCES CONFIGURE_DEPENDS
+    "${CMAKE_CURRENT_SOURCE_DIR}/rt-thread/components/dfs/dfs_v1/filesystems/devfs/*.c"
+    "${CMAKE_CURRENT_SOURCE_DIR}/rt-thread/components/dfs/dfs_v1/filesystems/elmfat/*.c"
+    "${CMAKE_CURRENT_SOURCE_DIR}/rt-thread/components/dfs/dfs_v1/src/*.c"
+)
+
 file(GLOB_RECURSE rt_thread_DRIVERS_INCLUDE CONFIGURE_DEPENDS
     "${CMAKE_CURRENT_SOURCE_DIR}/rt-thread/components/drivers/include/*.h"
+    "${CMAKE_CURRENT_SOURCE_DIR}/rt-thread/components/drivers/spi/sfud/inc/*.h"
+    "${CMAKE_CURRENT_SOURCE_DIR}/rt-thread/components/drivers/spi/dev_spi_flash_sfud.h"
+    "${CMAKE_CURRENT_SOURCE_DIR}/rt-thread/components/drivers/spi/dev_spi_flash.h"
 )
 
 file(GLOB_RECURSE rt_thread_DRIVERS_SOURCES CONFIGURE_DEPENDS
@@ -54,6 +69,12 @@ file(GLOB_RECURSE rt_thread_DRIVERS_SOURCES CONFIGURE_DEPENDS
     "${CMAKE_CURRENT_SOURCE_DIR}/rt-thread/components/drivers/ipc/workqueue.c"
     "${CMAKE_CURRENT_SOURCE_DIR}/rt-thread/components/drivers/pin/dev_pin.c"
     "${CMAKE_CURRENT_SOURCE_DIR}/rt-thread/components/drivers/serial/dev_serial.c"
+    "${CMAKE_CURRENT_SOURCE_DIR}/rt-thread/components/drivers/spi/sfud/*.c"
+    "${CMAKE_CURRENT_SOURCE_DIR}/rt-thread/components/drivers/spi/dev_qspi_core.c"
+    # "${CMAKE_CURRENT_SOURCE_DIR}/rt-thread/components/drivers/spi/dev_spi_bus.c"
+    "${CMAKE_CURRENT_SOURCE_DIR}/rt-thread/components/drivers/spi/dev_spi_core.c"
+    "${CMAKE_CURRENT_SOURCE_DIR}/rt-thread/components/drivers/spi/dev_spi_flash_sfud.c"
+    "${CMAKE_CURRENT_SOURCE_DIR}/rt-thread/components/drivers/spi/dev_spi.c"
 )
 
 file(GLOB_RECURSE rt_thread_FINSH_INCLUDE CONFIGURE_DEPENDS
@@ -62,6 +83,14 @@ file(GLOB_RECURSE rt_thread_FINSH_INCLUDE CONFIGURE_DEPENDS
 
 file(GLOB_RECURSE rt_thread_FINSH_SOURCES CONFIGURE_DEPENDS
     "${CMAKE_CURRENT_SOURCE_DIR}/rt-thread/components/finsh/*.c"
+)
+
+file(GLOB_RECURSE rt_thread_LIBC_INCLUDE CONFIGURE_DEPENDS
+    "${CMAKE_CURRENT_SOURCE_DIR}/rt-thread/components/libc/compilers/common/include/*.h"
+)
+
+file(GLOB_RECURSE rt_thread_LIBC_SOURCES CONFIGURE_DEPENDS
+    "${CMAKE_CURRENT_SOURCE_DIR}/rt-thread/components/libc/compilers/common/ctime.c"
 )
 
 file(GLOB_RECURSE rt_thread_BOARD_INCLUDE CONFIGURE_DEPENDS
@@ -80,10 +109,12 @@ file(GLOB_RECURSE rt_thread_BSP_DRIVERS_SOURCES CONFIGURE_DEPENDS
     "${CMAKE_CURRENT_SOURCE_DIR}/drivers/src/*.c"
 )
 
-add_library (${CMAKE_PROJECT_NAME} STATIC ${rt_thread_CORE_INCLUDE} ${rt_thread_CORE_SOURCES}
+add_library (${CMAKE_PROJECT_NAME} OBJECT ${rt_thread_CORE_INCLUDE} ${rt_thread_CORE_SOURCES}
     ${rt_thread_CPU_INCLUDE} ${rt_thread_CPU_SOURCES}
+    ${rt_thread_DFS_INCLUDE} ${rt_thread_DFS_SOURCES}
     ${rt_thread_DRIVERS_INCLUDE} ${rt_thread_DRIVERS_SOURCES}
     ${rt_thread_FINSH_INCLUDE} ${rt_thread_FINSH_SOURCES}
+    ${rt_thread_LIBC_INCLUDE} ${rt_thread_LIBC_SOURCES}
     ${rt_thread_BOARD_INCLUDE} ${rt_thread_BOARD_SOURCES}
     ${rt_thread_BSP_DRIVERS_INCLUDE} ${rt_thread_BSP_DRIVERS_SOURCES}
 )
@@ -91,7 +122,18 @@ add_library (${CMAKE_PROJECT_NAME} STATIC ${rt_thread_CORE_INCLUDE} ${rt_thread_
 target_include_directories(${CMAKE_PROJECT_NAME} PUBLIC
     ${CMAKE_CURRENT_SOURCE_DIR}/board/inc
     ${CMAKE_CURRENT_SOURCE_DIR}/drivers/inc
+    ${CMAKE_CURRENT_SOURCE_DIR}/rt-thread/components/dfs/dfs_v1/filesystems/devfs
+	${CMAKE_CURRENT_SOURCE_DIR}/rt-thread/components/dfs/dfs_v1/filesystems/elmfat
+    ${CMAKE_CURRENT_SOURCE_DIR}/rt-thread/components/dfs/dfs_v1/include
     ${CMAKE_CURRENT_SOURCE_DIR}/rt-thread/components/drivers/include
+    ${CMAKE_CURRENT_SOURCE_DIR}/rt-thread/components/drivers/spi
+    ${CMAKE_CURRENT_SOURCE_DIR}/rt-thread/components/drivers/spi/sfud/inc
+    ${CMAKE_CURRENT_SOURCE_DIR}/rt-thread/components/libc/compilers/common/include
+    ${CMAKE_CURRENT_SOURCE_DIR}/rt-thread/components/libc/compilers/newlib
+    ${CMAKE_CURRENT_SOURCE_DIR}/rt-thread/components/libc/posix/io/epoll
+	${CMAKE_CURRENT_SOURCE_DIR}/rt-thread/components/libc/posix/io/eventfd
+	${CMAKE_CURRENT_SOURCE_DIR}/rt-thread/components/libc/posix/io/poll
+	${CMAKE_CURRENT_SOURCE_DIR}/rt-thread/components/libc/posix/ipc
     # ${CMAKE_CURRENT_SOURCE_DIR}/components/drivers/phy
     # ${CMAKE_CURRENT_SOURCE_DIR}/components/drivers/smp_call
     ${CMAKE_CURRENT_SOURCE_DIR}/rt-thread/components/finsh
@@ -116,7 +158,6 @@ target_link_libraries(${CMAKE_PROJECT_NAME} PRIVATE
     stm32cubemx
 )
 
-
 # 在调试构建中定义 _DEBUG 宏
 if(CMAKE_BUILD_TYPE STREQUAL "Debug")
     target_compile_definitions(${CMAKE_PROJECT_NAME} PRIVATE
@@ -125,5 +166,5 @@ if(CMAKE_BUILD_TYPE STREQUAL "Debug")
 endif()
 
 target_compile_definitions(${CMAKE_PROJECT_NAME} PRIVATE
-        SOC_FAMILY_STM32 SOC_SERIES_STM32H7 USE_HAL_DRIVER
+    SOC_FAMILY_STM32 SOC_SERIES_STM32H7 USE_HAL_DRIVER 
 )
