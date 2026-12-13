@@ -21,7 +21,7 @@ struct rt_qspi_configuration octospiConfiguration = {
 
 static int rt_hw_w25q64_init(void) {
     octospiConfiguration.parent = spiConfiguration;
-    rt_err_t ret = rt_hw_octospi_device_attach("octospi1", "OCTOSPI1", PIN_NONE, 4, MX_OCTOSPI1_Init, RT_NULL);
+    rt_err_t ret = rt_hw_octospi_device_attach("octospi1", "OCTOSPI1", PIN_NONE, 4, RT_NULL, RT_NULL);
     if (ret != RT_EOK) {
         LOG_E("W25Q64 attach failed: %d", ret);
         return ret;
@@ -30,7 +30,6 @@ static int rt_hw_w25q64_init(void) {
         LOG_E("W25Q64 connot INIT");
         return -RT_ERROR;
     }
-    // rt_qspi_flash_probe("W25Q64", "otcospi0");
     return RT_EOK;
 }
 INIT_COMPONENT_EXPORT(rt_hw_w25q64_init);

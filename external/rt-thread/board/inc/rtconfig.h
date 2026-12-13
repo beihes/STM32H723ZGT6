@@ -80,10 +80,12 @@
 /* kservice options */
 
 /* end of kservice options */
+#ifdef _DEBUG
 #define RT_USING_DEBUG
 #define RT_DEBUGING_ASSERT
 #define RT_DEBUGING_COLOR
 #define RT_DEBUGING_CONTEXT
+#endif
 
 /* Inter-Thread communication */
 

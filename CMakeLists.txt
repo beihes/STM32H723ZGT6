@@ -36,6 +36,10 @@ add_executable(${CMAKE_PROJECT_NAME})
 
 # Add STM32CubeMX generated sources
 add_subdirectory(cmake/stm32cubemx)
+target_compile_definitions(stm32cubemx INTERFACE
+    # Add user defined symbols
+    _POSIX_C_SOURCE=1
+)
 add_subdirectory("equipment")
 add_subdirectory("external")
 
@@ -55,8 +59,9 @@ target_include_directories(${CMAKE_PROJECT_NAME} PRIVATE
 )
 
 # Add project symbols (macros)
-target_compile_definitions(${CMAKE_PROJECT_NAME} PRIVATE
+target_compile_definitions(${CMAKE_PROJECT_NAME} PUBLIC
     # Add user defined symbols
+    _POSIX_C_SOURCE=1
 )
 
 # Remove wrong libob.a library dependency when using cpp files
@@ -65,8 +70,8 @@ list(REMOVE_ITEM CMAKE_C_IMPLICIT_LINK_LIBRARIES ob)
 # Add linked libraries
 target_link_libraries(${CMAKE_PROJECT_NAME}
     stm32cubemx
-    w25qxx
-    rt-thread
+    lcd w25qxx
+    lvgl_core lvgl rt-thread 
     # Add user defined libraries
 )
 

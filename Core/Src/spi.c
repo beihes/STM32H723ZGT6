@@ -136,6 +136,12 @@ void HAL_SPI_MspDeInit(SPI_HandleTypeDef* spiHandle)
 }
 
 /* USER CODE BEGIN 1 */
-
+#include <rthw.h>
+#include <rtthread.h>
+int spi_init(void) {
+    MX_SPI6_Init();
+    return RT_EOK;
+}
+INIT_BOARD_EXPORT(spi_init);
 /* USER CODE END 1 */
 

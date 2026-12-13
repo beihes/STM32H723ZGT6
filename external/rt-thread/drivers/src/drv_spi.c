@@ -229,7 +229,7 @@ static rt_ssize_t spixfer(struct rt_spi_device* device, struct rt_spi_message* m
     SPI_HandleTypeDef* spi_handle = &spi_drv->handle;
     struct stm32_hw_spi_cs* cs = device->parent.user_data;
 
-    if (message->cs_take) {
+    if (message->cs_take && !(device->config.mode & RT_SPI_NO_CS)) {
         HAL_GPIO_WritePin(cs->GPIOx, cs->GPIO_Pin, GPIO_PIN_RESET);
     }
 
@@ -293,7 +293,7 @@ static rt_ssize_t spixfer(struct rt_spi_device* device, struct rt_spi_message* m
         while (HAL_SPI_GetState(spi_handle) != HAL_SPI_STATE_READY);
     }
 
-    if (message->cs_release) {
+    if (message->cs_release && !(device->config.mode & RT_SPI_NO_CS)) {
         HAL_GPIO_WritePin(cs->GPIOx, cs->GPIO_Pin, GPIO_PIN_SET);
     }
 

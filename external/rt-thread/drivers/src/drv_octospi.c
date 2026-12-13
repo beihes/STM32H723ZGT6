@@ -57,7 +57,7 @@ struct stm32_octospi {
 struct stm32_octospi_device {
     struct rt_qspi_device qspi_device;
     void (*enter_mode)(void);
-    void (*exit_mode)(void);
+    void (*exit_mode)(void*);
 };
 
 static struct stm32_octospi octospi_bus_obj[sizeof(octospi_config) / sizeof(octospi_config[0])];
@@ -86,7 +86,7 @@ static const uint32_t alternateBytesLineModes[] = {
     HAL_OSPI_ALTERNATE_BYTES_8_LINES,
 };
 
-static const uint32_t data_line_modes[] = {
+static const uint32_t dataLineModes[] = {
     HAL_OSPI_DATA_NONE,
     HAL_OSPI_DATA_1_LINE,
     HAL_OSPI_DATA_2_LINES,
@@ -94,7 +94,7 @@ static const uint32_t data_line_modes[] = {
     HAL_OSPI_DATA_8_LINES,
 };
 
-static rt_err_t stm32_octospi_get_device_size(rt_uint32_t medium_size, uint32_t* device_size) {
+static rt_err_t STM32_OCTOSPI_Get_Device_Size(rt_uint32_t medium_size, uint32_t* device_size) {
     rt_uint32_t address_bits = 0;
     if (medium_size == 0 || (medium_size & (medium_size - 1)) != 0) {
         return -RT_EINVAL;
@@ -110,7 +110,7 @@ static rt_err_t stm32_octospi_get_device_size(rt_uint32_t medium_size, uint32_t*
     return RT_EOK;
 }
 
-static rt_err_t stm32_octospi_get_line_mode(rt_uint8_t lines, rt_uint8_t max_width, const uint32_t* line_modes, uint32_t* mode) {
+static rt_err_t STM32_OCTOSPI_Get_LineMode(rt_uint8_t lines, rt_uint8_t max_width, const uint32_t* line_modes, uint32_t* mode) {
     rt_size_t index;
     if (lines > max_width) { return -RT_EINVAL; }
     switch (lines) {
@@ -125,7 +125,7 @@ static rt_err_t stm32_octospi_get_line_mode(rt_uint8_t lines, rt_uint8_t max_wid
     return RT_EOK;
 }
 
-static rt_err_t stm32_octospi_init(struct stm32_octospi* octospi, struct rt_qspi_device* device, struct rt_spi_configuration* cfg) {
+static rt_err_t STM32_OCTOSPI_Init(struct stm32_octospi* octospi, struct rt_qspi_device* device, struct rt_spi_configuration* cfg) {
     OSPI_HandleTypeDef* handle;
     OSPIM_CfgTypeDef manager_config = { 0 };
     rt_uint32_t clock;
@@ -139,7 +139,7 @@ static rt_err_t stm32_octospi_init(struct stm32_octospi* octospi, struct rt_qspi
     handle = &octospi->handle;
     octospi->initialized = RT_FALSE;
     if (cfg->max_hz == 0 || cfg->data_width != 8 || (device->config.qspi_dl_width != 1 && device->config.qspi_dl_width != 2 && device->config.qspi_dl_width != 4) ||
-        stm32_octospi_get_device_size(device->config.medium_size, &device_size) != RT_EOK) {
+        STM32_OCTOSPI_Get_Device_Size(device->config.medium_size, &device_size) != RT_EOK) {
         LOG_E("%s invalid QSPI config: max_hz=%u, data_width=%u, line_width=%u, medium_size=%u", octospi->config->name, cfg->max_hz, cfg->data_width, device->config.qspi_dl_width, device->config.medium_size);
         return -RT_EINVAL;
     }
@@ -203,7 +203,7 @@ static rt_err_t stm32_octospi_init(struct stm32_octospi* octospi, struct rt_qspi
     return RT_EOK;
 }
 
-static rt_err_t stm32_octospi_prepare_command(struct rt_qspi_device* device, struct rt_qspi_message* message, OSPI_RegularCmdTypeDef* command) {
+static rt_err_t STM32_OCTOSPI_Prepare_Command(struct rt_qspi_device* device, struct rt_qspi_message* message, OSPI_RegularCmdTypeDef* command) {
     rt_uint8_t max_width = device->config.qspi_dl_width;
     command->OperationType = HAL_OSPI_OPTYPE_COMMON_CFG;
     command->FlashId = HAL_OSPI_FLASH_ID_1;
@@ -211,66 +211,46 @@ static rt_err_t stm32_octospi_prepare_command(struct rt_qspi_device* device, str
     command->InstructionSize = HAL_OSPI_INSTRUCTION_8_BITS;
     command->InstructionDtrMode = device->config.ddr_mode ? HAL_OSPI_INSTRUCTION_DTR_ENABLE : HAL_OSPI_INSTRUCTION_DTR_DISABLE;
 
-    if (stm32_octospi_get_line_mode(message->instruction.qspi_lines, max_width, instructionLineModes, &command->InstructionMode) != RT_EOK) {
+    if (STM32_OCTOSPI_Get_LineMode(message->instruction.qspi_lines, max_width, instructionLineModes, &command->InstructionMode) != RT_EOK) {
         LOG_E("Invalid instruction line count: %d", message->instruction.qspi_lines);
         return -RT_EINVAL;
     }
 
-    if (stm32_octospi_get_line_mode(message->address.qspi_lines, max_width, addressLineModes, &command->AddressMode) != RT_EOK) {
+    if (STM32_OCTOSPI_Get_LineMode(message->address.qspi_lines, max_width, addressLineModes, &command->AddressMode) != RT_EOK) {
         LOG_E("Invalid address line count: %d", message->address.qspi_lines);
         return -RT_EINVAL;
     }
     command->Address = message->address.content;
     command->AddressDtrMode = device->config.ddr_mode ? HAL_OSPI_ADDRESS_DTR_ENABLE : HAL_OSPI_ADDRESS_DTR_DISABLE;
     switch (message->address.size) {
-        case 8:
-            command->AddressSize = HAL_OSPI_ADDRESS_8_BITS;
-            break;
-        case 16:
-            command->AddressSize = HAL_OSPI_ADDRESS_16_BITS;
-            break;
-        case 24:
-            command->AddressSize = HAL_OSPI_ADDRESS_24_BITS;
-            break;
-        case 32:
-            command->AddressSize = HAL_OSPI_ADDRESS_32_BITS;
-            break;
-        case 0:
-            command->AddressSize = HAL_OSPI_ADDRESS_8_BITS;
-            break;
+        case 0x00:
+        case 0x08:command->AddressSize = HAL_OSPI_ADDRESS_8_BITS;break;
+        case 0x10:command->AddressSize = HAL_OSPI_ADDRESS_16_BITS;break;
+        case 0x18:command->AddressSize = HAL_OSPI_ADDRESS_24_BITS;break;
+        case 0x20:command->AddressSize = HAL_OSPI_ADDRESS_32_BITS;break;
         default:
             LOG_E("Invalid address size: %d", message->address.size);
             return -RT_EINVAL;
     }
 
-    if (stm32_octospi_get_line_mode(message->alternate_bytes.qspi_lines, max_width,
-        alternateBytesLineModes,
-        &command->AlternateBytesMode) != RT_EOK) {
+    if (STM32_OCTOSPI_Get_LineMode(message->alternate_bytes.qspi_lines, max_width, alternateBytesLineModes, &command->AlternateBytesMode) != RT_EOK) {
         LOG_E("Invalid alternate-byte line count: %d", message->alternate_bytes.qspi_lines);
         return -RT_EINVAL;
     }
     command->AlternateBytes = message->alternate_bytes.content;
     command->AlternateBytesDtrMode = device->config.ddr_mode ? HAL_OSPI_ALTERNATE_BYTES_DTR_ENABLE : HAL_OSPI_ALTERNATE_BYTES_DTR_DISABLE;
     switch (message->alternate_bytes.size) {
-        case 0:
-        case 8:
-            command->AlternateBytesSize = HAL_OSPI_ALTERNATE_BYTES_8_BITS;
-            break;
-        case 16:
-            command->AlternateBytesSize = HAL_OSPI_ALTERNATE_BYTES_16_BITS;
-            break;
-        case 24:
-            command->AlternateBytesSize = HAL_OSPI_ALTERNATE_BYTES_24_BITS;
-            break;
-        case 32:
-            command->AlternateBytesSize = HAL_OSPI_ALTERNATE_BYTES_32_BITS;
-            break;
+        case 0x00:
+        case 0x08:command->AlternateBytesSize = HAL_OSPI_ALTERNATE_BYTES_8_BITS;break;
+        case 0x10:command->AlternateBytesSize = HAL_OSPI_ALTERNATE_BYTES_16_BITS;break;
+        case 0x18:command->AlternateBytesSize = HAL_OSPI_ALTERNATE_BYTES_24_BITS;break;
+        case 0x20:command->AlternateBytesSize = HAL_OSPI_ALTERNATE_BYTES_32_BITS;break;
         default:
             LOG_E("Invalid alternate-byte size: %d", message->alternate_bytes.size);
             return -RT_EINVAL;
     }
 
-    if (stm32_octospi_get_line_mode(message->qspi_data_lines, max_width, data_line_modes, &command->DataMode) != RT_EOK) {
+    if (STM32_OCTOSPI_Get_LineMode(message->qspi_data_lines, max_width, dataLineModes, &command->DataMode) != RT_EOK) {
         LOG_E("Invalid data line count: %d", message->qspi_data_lines);
         return -RT_EINVAL;
     }
@@ -280,21 +260,17 @@ static rt_err_t stm32_octospi_prepare_command(struct rt_qspi_device* device, str
     command->DQSMode = HAL_OSPI_DQS_DISABLE;
     command->SIOOMode = HAL_OSPI_SIOO_INST_EVERY_CMD;
 
-    if (message->dummy_cycles > 31 ||
-        ((message->parent.length == 0) != (message->qspi_data_lines == 0))) {
+    if (message->dummy_cycles > 31 || ((message->parent.length == 0) != (message->qspi_data_lines == 0))) {
         LOG_E("Invalid data length or dummy cycle count");
         return -RT_EINVAL;
     }
-
     return RT_EOK;
 }
 
-static void stm32_octospi_set_cs(struct rt_spi_device* device, rt_bool_t active) {
+static void STM32_OCTOSPI_Set_CS(struct rt_spi_device* device, rt_bool_t active) {
 #ifdef BSP_QSPI_USING_SOFTCS
     if (device->cs_pin != PIN_NONE) {
-        rt_base_t level = (device->config.mode & RT_SPI_CS_HIGH) ?
-            (active ? PIN_HIGH : PIN_LOW) :
-            (active ? PIN_LOW : PIN_HIGH);
+        rt_base_t level = (device->config.mode & RT_SPI_CS_HIGH) ? (active ? PIN_HIGH : PIN_LOW) : (active ? PIN_LOW : PIN_HIGH);
         rt_pin_write(device->cs_pin, level);
     }
 #else
@@ -305,7 +281,7 @@ static void stm32_octospi_set_cs(struct rt_spi_device* device, rt_bool_t active)
 
 static rt_ssize_t stm32_octospi_xfer(struct rt_spi_device* device, struct rt_spi_message* message) {
     struct stm32_octospi* octospi = RT_NULL;
-    struct rt_qspi_message* qspi_message = RT_NULL;
+    struct rt_qspi_message* qspiMessage = RT_NULL;
     OSPI_RegularCmdTypeDef command = { 0 };
     HAL_StatusTypeDef status;
     rt_ssize_t result = -RT_EIO;
@@ -315,7 +291,7 @@ static rt_ssize_t stm32_octospi_xfer(struct rt_spi_device* device, struct rt_spi
     RT_ASSERT(message != RT_NULL);
 
     octospi = rt_container_of(device->bus, struct stm32_octospi, spi_bus);
-    qspi_message = (struct rt_qspi_message*)message;
+    qspiMessage = (struct rt_qspi_message*)message;
 
     if (!octospi->initialized) {
         LOG_E("%s transfer requested before successful configuration", octospi->config->name);
@@ -328,11 +304,10 @@ static rt_ssize_t stm32_octospi_xfer(struct rt_spi_device* device, struct rt_spi
     }
 
     if (message->cs_take) {
-        stm32_octospi_set_cs(device, RT_TRUE);
+        STM32_OCTOSPI_Set_CS(device, RT_TRUE);
     }
 
-    if (stm32_octospi_prepare_command((struct rt_qspi_device*)device,
-        qspi_message, &command) != RT_EOK) {
+    if (STM32_OCTOSPI_Prepare_Command((struct rt_qspi_device*)device, qspiMessage, &command) != RT_EOK) {
         goto __exit;
     }
 
@@ -343,7 +318,7 @@ static rt_ssize_t stm32_octospi_xfer(struct rt_spi_device* device, struct rt_spi
     }
 
     if (message->length == 0) {
-        result = 1;
+        result = RT_ERROR;
     } else if (message->send_buf != RT_NULL) {
         status = HAL_OSPI_Transmit(&octospi->handle, (uint8_t*)message->send_buf, HAL_OSPI_TIMEOUT_DEFAULT_VALUE);
         if (status == HAL_OK) {
@@ -362,14 +337,13 @@ static rt_ssize_t stm32_octospi_xfer(struct rt_spi_device* device, struct rt_spi
 
 __exit:
     if (message->cs_release) {
-        stm32_octospi_set_cs(device, RT_FALSE);
+        STM32_OCTOSPI_Set_CS(device, RT_FALSE);
     }
 
     return result;
 }
 
-static rt_err_t stm32_octospi_configure(struct rt_spi_device* device,
-    struct rt_spi_configuration* configuration) {
+static rt_err_t stm32_octospi_configure(struct rt_spi_device* device, struct rt_spi_configuration* configuration) {
     struct stm32_octospi* octospi;
     struct rt_qspi_device* qspi_device;
 
@@ -384,7 +358,7 @@ static rt_err_t stm32_octospi_configure(struct rt_spi_device* device,
      * SPI core passes device->config to this callback. Keep both views in sync.
      */
     *configuration = qspi_device->config.parent;
-    return stm32_octospi_init(octospi, qspi_device, configuration);
+    return STM32_OCTOSPI_Init(octospi, qspi_device, configuration);
 }
 
 static const struct rt_spi_ops stm32_octospi_ops = {
@@ -394,49 +368,47 @@ static const struct rt_spi_ops stm32_octospi_ops = {
 
 static void stm32_octospi_enter_mode(struct rt_qspi_device* device) {
     struct stm32_octospi_device* octospi_device = rt_container_of(device, struct stm32_octospi_device, qspi_device);
-
     if (octospi_device->enter_mode != RT_NULL) {
         octospi_device->enter_mode();
     }
 }
 
 static void stm32_octospi_exit_mode(struct rt_qspi_device* device) {
-    struct stm32_octospi_device* octospi_device =
-        rt_container_of(device, struct stm32_octospi_device, qspi_device);
-
+    struct stm32_octospi_device* octospi_device = rt_container_of(device, struct stm32_octospi_device, qspi_device);
+    struct stm32_octospi* octospi = rt_container_of(octospi_device->qspi_device.parent.bus, struct stm32_octospi, spi_bus);
     if (octospi_device->exit_mode != RT_NULL) {
-        octospi_device->exit_mode();
+        octospi_device->exit_mode(&(octospi->handle));
     }
 }
 
-rt_err_t rt_hw_octospi_device_attach(const char* bus_name, const char* device_name, rt_base_t cs_pin, rt_uint8_t data_line_width, void (*enter_qspi_mode)(void), void (*exit_qspi_mode)(void)) {
-    struct stm32_octospi_device* octospi_device;
+rt_err_t rt_hw_octospi_device_attach(const char* bus_name, const char* device_name, rt_base_t cs_pin, rt_uint8_t data_line_width, void (*enter_qspi_mode)(void), void (*exit_qspi_mode)(void*)) {
+    struct stm32_octospi_device* octospiDevice;
     rt_err_t result;
 
     RT_ASSERT(bus_name != RT_NULL);
     RT_ASSERT(device_name != RT_NULL);
     RT_ASSERT(data_line_width == 1 || data_line_width == 2 || data_line_width == 4);
 
-    octospi_device = rt_calloc(1, sizeof(*octospi_device));
-    if (octospi_device == RT_NULL) {
+    octospiDevice = rt_calloc(1, sizeof(*octospiDevice));
+    if (octospiDevice == RT_NULL) {
         LOG_E("No memory for QSPI device %s", device_name);
         return -RT_ENOMEM;
     }
 
-    octospi_device->enter_mode = enter_qspi_mode;
-    octospi_device->exit_mode = exit_qspi_mode;
-    octospi_device->qspi_device.config.qspi_dl_width = data_line_width;
-    octospi_device->qspi_device.enter_qspi_mode = enter_qspi_mode != RT_NULL ? stm32_octospi_enter_mode : RT_NULL;
-    octospi_device->qspi_device.exit_qspi_mode = exit_qspi_mode != RT_NULL ? stm32_octospi_exit_mode : RT_NULL;
+    octospiDevice->enter_mode = enter_qspi_mode;
+    octospiDevice->exit_mode = exit_qspi_mode;
+    octospiDevice->qspi_device.config.qspi_dl_width = data_line_width;
+    octospiDevice->qspi_device.enter_qspi_mode = enter_qspi_mode != RT_NULL ? stm32_octospi_enter_mode : RT_NULL;
+    octospiDevice->qspi_device.exit_qspi_mode = exit_qspi_mode != RT_NULL ? stm32_octospi_exit_mode : RT_NULL;
 
 #ifdef BSP_QSPI_USING_SOFTCS
     result = rt_spi_bus_attach_device_cspin(&octospi_device->qspi_device.parent, device_name, bus_name, cs_pin, RT_NULL);
 #else
-    result = rt_spi_bus_attach_device_cspin(&octospi_device->qspi_device.parent, device_name, bus_name, PIN_NONE, RT_NULL);
+    result = rt_spi_bus_attach_device_cspin(&octospiDevice->qspi_device.parent, device_name, bus_name, PIN_NONE, RT_NULL);
 #endif
     if (result != RT_EOK) {
         LOG_E("%s attach to %s failed: %d", device_name, bus_name, result);
-        rt_free(octospi_device);
+        rt_free(octospiDevice);
         return result;
     }
 
