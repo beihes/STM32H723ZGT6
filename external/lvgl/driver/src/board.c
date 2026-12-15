@@ -31,12 +31,10 @@ static struct rt_spi_configuration lcd_spi_config = {
 };
 
 static uint16_t disp_buf[LVGL_DISPLAY_WIDTH * LVGL_DRAW_BUF_LINES];
-static uint8_t pixel_line[LVGL_DISPLAY_WIDTH * sizeof(uint16_t)];
 
 static rt_err_t lcd_send_command(uint8_t command) {
     rt_pin_write(LVGL_LCD_DC_PIN, PIN_LOW);
-    return rt_spi_send(&lcd_spi_device, &command, sizeof(command)) == sizeof(command) ?
-        RT_EOK : -RT_EIO;
+    return rt_spi_send(&lcd_spi_device, &command, sizeof(command)) == sizeof(command) ? RT_EOK : -RT_EIO;
 }
 
 static rt_err_t lcd_send_data(const uint8_t* data, rt_size_t size) {
@@ -69,33 +67,12 @@ static rt_err_t lcd_set_window(const lv_area_t* area) {
     return lcd_send_command(0x2C);
 }
 
+static uint32_t lvgl_tick_get_cb(void) { return rt_tick_get_millisecond(); }
+static void lvgl_delay_cb(uint32_t ms) { rt_thread_mdelay((rt_int32_t)ms); }
+
 static void disp_flush_cb(lv_display_t* disp, const lv_area_t* area, uint8_t* px_map) {
-    rt_err_t result = RT_EOK;
-    rt_uint32_t width;
-    rt_uint32_t height;
-
-    if (area->x1 < 0 || area->y1 < 0 || area->x2 >= LVGL_DISPLAY_WIDTH || area->y2 >= LVGL_DISPLAY_HEIGHT || area->x2 < area->x1 || area->y2 < area->y1) {
-        rt_kprintf("LVGL flush area is out of display bounds\n");
-        lv_display_flush_ready(disp);
-        return;
-    }
-
-    width = (rt_uint32_t)(area->x2 - area->x1 + 1);
-    height = (rt_uint32_t)(area->y2 - area->y1 + 1);
-    result = lcd_set_window(area);
-
-    for (rt_uint32_t row = 0; result == RT_EOK && row < height; row++) {
-        const uint8_t* src = px_map + row * width * sizeof(uint16_t);
-        for (rt_uint32_t column = 0; column < width; column++) {
-            pixel_line[column * 2] = src[column * 2 + 1];
-            pixel_line[column * 2 + 1] = src[column * 2];
-        }
-        result = lcd_send_data(pixel_line, width * sizeof(uint16_t));
-    }
-
-    if (result != RT_EOK) {
-        rt_kprintf("LVGL LCD SPI transfer failed: %d\n", result);
-    }
+    if (area->x1 < 0 || area->y1 < 0 || area->x2 >= LVGL_DISPLAY_WIDTH || area->y2 >= LVGL_DISPLAY_HEIGHT || area->x2 < area->x1 || area->y2 < area->y1) { rt_kprintf("LVGL flush area is out of display bounds\n"); lv_display_flush_ready(disp); return; }
+    if (lcd_set_window(area) != RT_EOK || lcd_send_data(px_map, lv_area_get_size(area) * sizeof(uint16_t)) != RT_EOK) rt_kprintf("LVGL LCD SPI transfer failed\n");
     lv_display_flush_ready(disp);
 }
 
@@ -103,6 +80,8 @@ static int lvgl_init(void) {
     rt_err_t result;
 
     lv_init();
+    lv_tick_set_cb(lvgl_tick_get_cb);
+    lv_delay_set_cb(lvgl_delay_cb);
 
 #if LV_USE_LOG
     lv_log_register_print_cb(lv_rt_log_cb);
@@ -129,7 +108,7 @@ static int lvgl_init(void) {
         return -RT_ENOMEM;
     }
 
-    lv_display_set_color_format(disp, LV_COLOR_FORMAT_RGB565);
+    lv_display_set_color_format(disp, LV_COLOR_FORMAT_RGB565_SWAPPED);
     lv_display_set_buffers(disp, disp_buf, NULL, sizeof(disp_buf), LV_DISPLAY_RENDER_MODE_PARTIAL);
     lv_display_set_flush_cb(disp, disp_flush_cb);
     LOG_D("LVGL init successed");
