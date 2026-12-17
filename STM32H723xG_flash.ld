@@ -256,6 +256,14 @@ SECTIONS
     . = ALIGN(4);
   } >RAM_D1
 
+  .ram_d3_section (NOLOAD) :
+  {
+    . = ALIGN(32);
+    *(.RAM_D3)
+    *(.RAM_D3*)
+    . = ALIGN(32);
+  } >RAM_D3
+
   /* User_heap_stack section, used to check that there is enough RAM left */
   ._user_heap_stack (NOLOAD) :
   {

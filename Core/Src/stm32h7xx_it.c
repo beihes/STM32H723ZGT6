@@ -57,6 +57,7 @@
 /* USER CODE END 0 */
 
 /* External variables --------------------------------------------------------*/
+extern SPI_HandleTypeDef hspi6;
 extern UART_HandleTypeDef huart1;
 /* USER CODE BEGIN EV */
 
@@ -189,6 +190,20 @@ void USART1_IRQHandler(void)
     /* leave interrupt */
     rt_interrupt_leave();
   /* USER CODE END USART1_IRQn 1 */
+}
+
+/**
+  * @brief This function handles SPI6 global interrupt.
+  */
+void SPI6_IRQHandler(void)
+{
+  /* USER CODE BEGIN SPI6_IRQn 0 */
+  extern void rt_stm32_spi6_irq_handler(void);
+  rt_stm32_spi6_irq_handler();
+  /* USER CODE END SPI6_IRQn 0 */
+  /* USER CODE BEGIN SPI6_IRQn 1 */
+
+  /* USER CODE END SPI6_IRQn 1 */
 }
 
 /* USER CODE BEGIN 1 */

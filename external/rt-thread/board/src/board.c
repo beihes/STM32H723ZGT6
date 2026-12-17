@@ -20,7 +20,11 @@
 #define RT_WEAK rt_weak
 #endif
 
+#define RT_HEAP_SIZE (300 * 1024)
+static rt_uint8_t rt_heap[RT_HEAP_SIZE] __attribute__((section(".RAM_D1"), aligned(8)));
+
 void SystemClock_Config();
+void MPU_Config(void);
 
 #ifdef RT_USING_FINSH
 #include <finsh.h>
@@ -32,11 +36,7 @@ MSH_CMD_EXPORT_ALIAS(reboot, reboot, Reboot System);
 
 /* SysTick configuration */
 void rt_hw_systick_init(void) {
-#if defined (SOC_SERIES_STM32H7)
-    HAL_SYSTICK_Config((HAL_RCCEx_GetD1SysClockFreq()) / RT_TICK_PER_SECOND);
-#else
     HAL_SYSTICK_Config(HAL_RCC_GetHCLKFreq() / RT_TICK_PER_SECOND);
-#endif
     HAL_SYSTICK_CLKSourceConfig(SYSTICK_CLKSOURCE_HCLK);
     HAL_NVIC_SetPriority(SysTick_IRQn, 0, 0);
 }
@@ -54,6 +54,7 @@ void Clock_Information(void) {
 }
 
 void hw_board_init() {
+    MPU_Config();
 #ifdef USE_SCB_EnableICache
     /* Enable I-Cache---------------------------------------------------------*/
     SCB_EnableICache();
@@ -88,7 +89,7 @@ void rt_hw_board_init() {
 
     /* Heap initialization */
 #if defined(RT_USING_HEAP)
-    rt_system_heap_init((void*)HEAP_BEGIN, (void*)HEAP_END);
+    rt_system_heap_init((void*)rt_heap, (void*)(rt_heap + sizeof(rt_heap)));
 #endif
 
     hw_board_init();

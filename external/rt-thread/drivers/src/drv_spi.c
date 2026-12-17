@@ -24,7 +24,6 @@
 #include "drv_config.h"
 #include <string.h>
 
-#define DRV_DEBUG
 #define LOG_TAG              "drv.spi"
 #include "drv_log.h"
 
@@ -72,6 +71,84 @@ static struct stm32_spi_config spi_config[] = {
 
 static struct stm32_spi spi_bus_obj[sizeof(spi_config) / sizeof(spi_config[0])] = { 0 };
 
+static struct stm32_spi* stm32_spi_from_handle(SPI_HandleTypeDef* hspi) {
+    for (size_t i = 0; i < sizeof(spi_bus_obj) / sizeof(spi_bus_obj[0]); i++) {
+        if (&spi_bus_obj[i].handle == hspi) return &spi_bus_obj[i];
+    }
+    return RT_NULL;
+}
+
+static void stm32_spi_cs_control(struct rt_spi_device* device, rt_bool_t active) {
+    if (device == RT_NULL || (device->config.mode & RT_SPI_NO_CS)) return;
+    struct stm32_hw_spi_cs* cs = device->parent.user_data;
+    if (cs == RT_NULL) return;
+    rt_bool_t high = (device->config.mode & RT_SPI_CS_HIGH) ? active : !active;
+    HAL_GPIO_WritePin(cs->GPIOx, cs->GPIO_Pin, high ? GPIO_PIN_SET : GPIO_PIN_RESET);
+}
+
+#if defined(SOC_SERIES_STM32H7)
+static void stm32_spi_dcache_clean(const void* addr, rt_size_t len) {
+    if (len == 0) return;
+    uintptr_t start = (uintptr_t)addr & ~31UL;
+    uintptr_t end = ((uintptr_t)addr + len + 31UL) & ~31UL;
+    SCB_CleanDCache_by_Addr((uint32_t*)start, (int32_t)(end - start));
+}
+
+static void stm32_spi_dcache_invalidate(const void* addr, rt_size_t len) {
+    if (len == 0) return;
+    uintptr_t start = (uintptr_t)addr & ~31UL;
+    uintptr_t end = ((uintptr_t)addr + len + 31UL) & ~31UL;
+    SCB_InvalidateDCache_by_Addr((uint32_t*)start, (int32_t)(end - start));
+}
+
+static rt_bool_t stm32_spi_dma_buf_accessible(SPI_HandleTypeDef* hspi, const void* buf, rt_size_t len) {
+    if (hspi->hdmatx != RT_NULL && IS_BDMA_CHANNEL_INSTANCE(hspi->hdmatx->Instance)) {
+        uintptr_t start = (uintptr_t)buf;
+        uintptr_t end = start + len;
+        return (start >= 0x38000000UL) && (end <= 0x38004000UL);
+    }
+    return RT_TRUE;
+}
+#else
+static void stm32_spi_dcache_clean(const void* addr, rt_size_t len) { (void)addr; (void)len; }
+static void stm32_spi_dcache_invalidate(const void* addr, rt_size_t len) { (void)addr; (void)len; }
+static rt_bool_t stm32_spi_dma_buf_accessible(SPI_HandleTypeDef* hspi, const void* buf, rt_size_t len) { (void)hspi; (void)buf; (void)len; return RT_TRUE; }
+#endif
+
+static void stm32_spi_dma_complete(struct stm32_spi* spi_drv, rt_err_t result) {
+    if (spi_drv == RT_NULL) return;
+    if (spi_drv->dma_busy) {
+        rt_stm32_spi_done_cb cb = spi_drv->async_cb;
+        void* user = spi_drv->async_user;
+        struct rt_spi_device* dev = spi_drv->async_dev;
+        spi_drv->dma_busy = RT_FALSE;
+        spi_drv->async_cb = RT_NULL;
+        spi_drv->async_user = RT_NULL;
+        spi_drv->async_dev = RT_NULL;
+        stm32_spi_cs_control(dev, RT_FALSE);
+        if (cb != RT_NULL) cb(user, result);
+    } else {
+        spi_drv->dma_result = result;
+        rt_completion_done(&spi_drv->cpt);
+    }
+}
+
+void HAL_SPI_TxCpltCallback(SPI_HandleTypeDef* hspi) {
+    stm32_spi_dma_complete(stm32_spi_from_handle(hspi), RT_EOK);
+}
+
+void HAL_SPI_RxCpltCallback(SPI_HandleTypeDef* hspi) {
+    stm32_spi_dma_complete(stm32_spi_from_handle(hspi), RT_EOK);
+}
+
+void HAL_SPI_TxRxCpltCallback(SPI_HandleTypeDef* hspi) {
+    stm32_spi_dma_complete(stm32_spi_from_handle(hspi), RT_EOK);
+}
+
+void HAL_SPI_ErrorCallback(SPI_HandleTypeDef* hspi) {
+    stm32_spi_dma_complete(stm32_spi_from_handle(hspi), -RT_EIO);
+}
+
 static rt_err_t stm32_spi_init(struct stm32_spi* spi_drv, struct rt_spi_configuration* cfg) {
     RT_ASSERT(spi_drv != RT_NULL);
     RT_ASSERT(cfg != RT_NULL);
@@ -96,6 +173,8 @@ static rt_err_t stm32_spi_init(struct stm32_spi* spi_drv, struct rt_spi_configur
         spi_handle->RxXferSize = 8;
     } else if (cfg->data_width == 16) {
         spi_handle->Init.DataSize = SPI_DATASIZE_16BIT;
+        spi_handle->TxXferSize = 16;
+        spi_handle->RxXferSize = 16;
     } else {
         return RT_EIO;
     }
@@ -112,21 +191,28 @@ static rt_err_t stm32_spi_init(struct stm32_spi* spi_drv, struct rt_spi_configur
         spi_handle->Init.CLKPolarity = SPI_POLARITY_LOW;
     }
 
-    if (cfg->mode & RT_SPI_NO_CS) {
-        spi_handle->Init.NSS = SPI_NSS_SOFT;
-    } else {
-        spi_handle->Init.NSS = SPI_NSS_SOFT;
-    }
+    spi_handle->Init.NSS = SPI_NSS_SOFT;
+
+#if defined(SOC_SERIES_STM32H7)
+    if (spi_handle->State == HAL_SPI_STATE_RESET) HAL_SPI_MspInit(spi_handle);
+#endif
 
     uint32_t SPI_APB_CLOCK;
 
 #if defined(SOC_SERIES_STM32F0) || defined(SOC_SERIES_STM32G0)
     SPI_APB_CLOCK = HAL_RCC_GetPCLK1Freq();
 #elif defined(SOC_SERIES_STM32H7)
-    SPI_APB_CLOCK = HAL_RCC_GetSysClockFreq();
+    if (spi_handle->Instance == SPI6) {
+        SPI_APB_CLOCK = HAL_RCCEx_GetPeriphCLKFreq(RCC_PERIPHCLK_SPI6);
+    } else if ((spi_handle->Instance == SPI4) || (spi_handle->Instance == SPI5)) {
+        SPI_APB_CLOCK = HAL_RCCEx_GetPeriphCLKFreq(RCC_PERIPHCLK_SPI45);
+    } else {
+        SPI_APB_CLOCK = HAL_RCCEx_GetPeriphCLKFreq(RCC_PERIPHCLK_SPI123);
+    }
 #else
     SPI_APB_CLOCK = HAL_RCC_GetPCLK2Freq();
 #endif
+    if (SPI_APB_CLOCK == 0) SPI_APB_CLOCK = HAL_RCC_GetSysClockFreq();
 
     if (cfg->max_hz >= SPI_APB_CLOCK / 2) {
         spi_handle->Init.BaudRatePrescaler = SPI_BAUDRATEPRESCALER_2;
@@ -158,13 +244,11 @@ static rt_err_t stm32_spi_init(struct stm32_spi* spi_drv, struct rt_spi_configur
 
     spi_handle->Init.TIMode = SPI_TIMODE_DISABLE;
     spi_handle->Init.CRCCalculation = SPI_CRCCALCULATION_DISABLE;
-    spi_handle->State = HAL_SPI_STATE_RESET;
 #if defined(SOC_SERIES_STM32L4) || defined(SOC_SERIES_STM32G0) || defined(SOC_SERIES_STM32F0)
     spi_handle->Init.NSSPMode = SPI_NSS_PULSE_DISABLE;
 #elif defined(SOC_SERIES_STM32H7)
-    spi_handle->Init.Mode = SPI_MODE_MASTER;
-    spi_handle->Init.NSS = SPI_NSS_SOFT;
-    spi_handle->Init.NSSPMode = SPI_NSS_PULSE_DISABLE;
+    spi_handle->Init.NSS = (cfg->mode & RT_SPI_NO_CS) ? SPI_NSS_HARD_OUTPUT : SPI_NSS_SOFT;
+    spi_handle->Init.NSSPMode = SPI_NSS_PULSE_ENABLE;
     spi_handle->Init.NSSPolarity = SPI_NSS_POLARITY_LOW;
     spi_handle->Init.CRCPolynomial = 7;
     spi_handle->Init.TxCRCInitializationPattern = SPI_CRC_INITIALIZATION_ALL_ZERO_PATTERN;
@@ -174,20 +258,21 @@ static rt_err_t stm32_spi_init(struct stm32_spi* spi_drv, struct rt_spi_configur
     spi_handle->Init.MasterReceiverAutoSusp = SPI_MASTER_RX_AUTOSUSP_DISABLE;
     spi_handle->Init.MasterKeepIOState = SPI_MASTER_KEEP_IO_STATE_ENABLE;
     spi_handle->Init.IOSwap = SPI_IO_SWAP_DISABLE;
-    spi_handle->Init.FifoThreshold = SPI_FIFO_THRESHOLD_08DATA;
+    spi_handle->Init.FifoThreshold = SPI_FIFO_THRESHOLD_02DATA;
 #endif
 
     if (HAL_SPI_Init(spi_handle) != HAL_OK) {
         return RT_EIO;
     }
 
-#if defined(SOC_SERIES_STM32L4) || defined(SOC_SERIES_STM32F0) \
-        || defined(SOC_SERIES_STM32F7) || defined(SOC_SERIES_STM32G0)
+#if defined(SOC_SERIES_STM32L4) || defined(SOC_SERIES_STM32F0) || defined(SOC_SERIES_STM32F7) || defined(SOC_SERIES_STM32G0)
     SET_BIT(spi_handle->Instance->CR2, SPI_RXFIFO_THRESHOLD_HF);
 #endif
 
     /* DMA configuration */
-    if (spi_drv->spi_dma_flag & SPI_USING_RX_DMA_FLAG) {
+    if (spi_handle->hdmarx != RT_NULL) {
+        spi_drv->spi_dma_flag |= SPI_USING_RX_DMA_FLAG;
+    } else if (spi_drv->spi_dma_flag & SPI_USING_RX_DMA_FLAG) {
         HAL_DMA_Init(&spi_drv->dma.handle_rx);
 
         __HAL_LINKDMA(&spi_drv->handle, hdmarx, spi_drv->dma.handle_rx);
@@ -197,7 +282,18 @@ static rt_err_t stm32_spi_init(struct stm32_spi* spi_drv, struct rt_spi_configur
         HAL_NVIC_EnableIRQ(spi_drv->config->dma_rx->dma_irq);
     }
 
-    if (spi_drv->spi_dma_flag & SPI_USING_TX_DMA_FLAG) {
+    if (spi_handle->hdmatx != RT_NULL) {
+        spi_drv->spi_dma_flag |= SPI_USING_TX_DMA_FLAG;
+#if defined(SOC_SERIES_STM32H7)
+        if (IS_BDMA_CHANNEL_INSTANCE(spi_handle->hdmatx->Instance)) {
+            __HAL_RCC_BDMA_CLK_ENABLE();
+            if (spi_handle->hdmatx->Instance == BDMA_Channel0) {
+                HAL_NVIC_SetPriority(BDMA_Channel0_IRQn, 1, 0);
+                HAL_NVIC_EnableIRQ(BDMA_Channel0_IRQn);
+            }
+        }
+#endif
+    } else if (spi_drv->spi_dma_flag & SPI_USING_TX_DMA_FLAG) {
         HAL_DMA_Init(&spi_drv->dma.handle_tx);
 
         __HAL_LINKDMA(&spi_drv->handle, hdmatx, spi_drv->dma.handle_tx);
@@ -206,8 +302,6 @@ static rt_err_t stm32_spi_init(struct stm32_spi* spi_drv, struct rt_spi_configur
         HAL_NVIC_SetPriority(spi_drv->config->dma_tx->dma_irq, 0, 1);
         HAL_NVIC_EnableIRQ(spi_drv->config->dma_tx->dma_irq);
     }
-
-    __HAL_SPI_ENABLE(spi_handle);
 
     LOG_D("%s init done", spi_drv->config->bus_name);
     return RT_EOK;
@@ -227,77 +321,146 @@ static rt_ssize_t spixfer(struct rt_spi_device* device, struct rt_spi_message* m
 
     struct stm32_spi* spi_drv = rt_container_of(device->bus, struct stm32_spi, spi_bus);
     SPI_HandleTypeDef* spi_handle = &spi_drv->handle;
-    struct stm32_hw_spi_cs* cs = device->parent.user_data;
+    rt_bool_t tx_dma = ((spi_drv->spi_dma_flag & SPI_USING_TX_DMA_FLAG) != 0) && (spi_handle->hdmatx != RT_NULL);
+    rt_bool_t rx_dma = ((spi_drv->spi_dma_flag & SPI_USING_RX_DMA_FLAG) != 0) && (spi_handle->hdmarx != RT_NULL);
+    rt_bool_t pack_halfword = tx_dma && (spi_handle->hdmatx->Init.MemDataAlignment == DMA_MDATAALIGN_HALFWORD);
 
-    if (message->cs_take && !(device->config.mode & RT_SPI_NO_CS)) {
-        HAL_GPIO_WritePin(cs->GPIOx, cs->GPIO_Pin, GPIO_PIN_RESET);
-    }
+    if (message->cs_take) stm32_spi_cs_control(device, RT_TRUE);
 
     LOG_D("%s transfer prepare and start", spi_drv->config->bus_name);
-    LOG_D("%s sendbuf: %X, recvbuf: %X, length: %d",
-        spi_drv->config->bus_name,
-        (uint32_t)message->send_buf,
-        (uint32_t)message->recv_buf, message->length);
+    LOG_D("%s sendbuf: %X, recvbuf: %X, length: %d", spi_drv->config->bus_name, (uint32_t)message->send_buf, (uint32_t)message->recv_buf, message->length);
+
+    rt_size_t frame_bytes = (spi_handle->Init.DataSize == SPI_DATASIZE_16BIT) ? 2U : 1U;
+    rt_size_t chunk_bytes = 65535U * frame_bytes;
+    if (pack_halfword && (chunk_bytes & 1U)) chunk_bytes &= ~1U;
 
     message_length = message->length;
     recv_buf = message->recv_buf;
     send_buf = message->send_buf;
-    while (message_length) {
-        /* the HAL library use uint16 to save the data length */
-        if (message_length > 65535) {
-            send_length = 65535;
-            message_length = message_length - 65535;
-        } else {
-            send_length = message_length;
-            message_length = 0;
-        }
+    while (message_length >= frame_bytes) {
+        rt_size_t send_bytes = message_length > chunk_bytes ? chunk_bytes : message_length;
+        send_length = (rt_uint16_t)(send_bytes / frame_bytes);
+        message_length -= (rt_size_t)send_length * frame_bytes;
+        already_send_length = message->length - message_length - (rt_size_t)send_length * frame_bytes;
+        send_buf = message->send_buf ? (const rt_uint8_t*)message->send_buf + already_send_length : RT_NULL;
+        recv_buf = message->recv_buf ? (rt_uint8_t*)message->recv_buf + already_send_length : RT_NULL;
 
-        /* calculate the start address */
-        already_send_length = message->length - send_length - message_length;
-        send_buf = (rt_uint8_t*)message->send_buf + already_send_length;
-        recv_buf = (rt_uint8_t*)message->recv_buf + already_send_length;
+        rt_size_t dma_bytes = (rt_size_t)send_length * frame_bytes;
+        rt_bool_t dma_tx_buf = tx_dma && (send_buf != RT_NULL) && (dma_bytes >= 32U) &&
+            stm32_spi_dma_buf_accessible(spi_handle, send_buf, dma_bytes) &&
+            (!pack_halfword || ((dma_bytes & 1U) == 0U));
+        rt_bool_t dma_rx_buf = rx_dma && (recv_buf != RT_NULL) && (dma_bytes >= 32U) &&
+            stm32_spi_dma_buf_accessible(spi_handle, recv_buf, dma_bytes) &&
+            (!pack_halfword || ((dma_bytes & 1U) == 0U));
 
-        /* start once data exchange in DMA mode */
         if (message->send_buf && message->recv_buf) {
-            if ((spi_drv->spi_dma_flag & SPI_USING_TX_DMA_FLAG) && (spi_drv->spi_dma_flag & SPI_USING_RX_DMA_FLAG)) {
+            if (dma_tx_buf && dma_rx_buf) {
+                stm32_spi_dcache_clean(send_buf, dma_bytes);
+                stm32_spi_dcache_invalidate(recv_buf, dma_bytes);
+                rt_completion_init(&spi_drv->cpt);
+                spi_drv->dma_result = RT_EOK;
                 state = HAL_SPI_TransmitReceive_DMA(spi_handle, (uint8_t*)send_buf, (uint8_t*)recv_buf, send_length);
+                if (state == HAL_OK) {
+                    if (rt_completion_wait(&spi_drv->cpt, rt_tick_from_millisecond(1000)) != RT_EOK) {
+                        LOG_E("spi txrx dma wait timeout");
+                        HAL_SPI_Abort(spi_handle);
+                        state = HAL_TIMEOUT;
+                    } else if (spi_drv->dma_result != RT_EOK) {
+                        state = HAL_ERROR;
+                    }
+                }
+                stm32_spi_dcache_invalidate(recv_buf, dma_bytes);
             } else {
                 state = HAL_SPI_TransmitReceive(spi_handle, (uint8_t*)send_buf, (uint8_t*)recv_buf, send_length, 1000);
             }
         } else if (message->send_buf) {
-            if (spi_drv->spi_dma_flag & SPI_USING_TX_DMA_FLAG) {
+            if (dma_tx_buf) {
+                stm32_spi_dcache_clean(send_buf, dma_bytes);
+                rt_completion_init(&spi_drv->cpt);
+                spi_drv->dma_result = RT_EOK;
                 state = HAL_SPI_Transmit_DMA(spi_handle, (uint8_t*)send_buf, send_length);
+                if (state == HAL_OK) {
+                    if (rt_completion_wait(&spi_drv->cpt, rt_tick_from_millisecond(1000)) != RT_EOK) {
+                        LOG_E("spi tx dma wait timeout");
+                        HAL_SPI_Abort(spi_handle);
+                        state = HAL_TIMEOUT;
+                    } else if (spi_drv->dma_result != RT_EOK) {
+                        state = HAL_ERROR;
+                    }
+                }
             } else {
                 state = HAL_SPI_Transmit(spi_handle, (uint8_t*)send_buf, send_length, 1000);
             }
-        } else {
-            memset((uint8_t*)recv_buf, 0xff, send_length);
-            if (spi_drv->spi_dma_flag & SPI_USING_RX_DMA_FLAG) {
+        } else if (message->recv_buf) {
+            memset((uint8_t*)recv_buf, 0xff, dma_bytes);
+            if (dma_rx_buf) {
+                stm32_spi_dcache_clean(recv_buf, dma_bytes);
+                rt_completion_init(&spi_drv->cpt);
+                spi_drv->dma_result = RT_EOK;
                 state = HAL_SPI_Receive_DMA(spi_handle, (uint8_t*)recv_buf, send_length);
+                if (state == HAL_OK) {
+                    if (rt_completion_wait(&spi_drv->cpt, rt_tick_from_millisecond(1000)) != RT_EOK) {
+                        LOG_E("spi rx dma wait timeout");
+                        HAL_SPI_Abort(spi_handle);
+                        state = HAL_TIMEOUT;
+                    } else if (spi_drv->dma_result != RT_EOK) {
+                        state = HAL_ERROR;
+                    }
+                }
+                stm32_spi_dcache_invalidate(recv_buf, dma_bytes);
             } else {
                 state = HAL_SPI_Receive(spi_handle, (uint8_t*)recv_buf, send_length, 1000);
             }
+        } else {
+            state = HAL_ERROR;
         }
 
         if (state != HAL_OK) {
-            LOG_I("spi transfer error : %d", state);
+            LOG_I("spi transfer error : %d, err: %d", state, spi_handle->ErrorCode);
             message->length = 0;
             spi_handle->State = HAL_SPI_STATE_READY;
-        } else {
-            LOG_D("%s transfer done", spi_drv->config->bus_name);
+            break;
         }
-
-        /* For simplicity reasons, this example is just waiting till the end of the
-           transfer, but application may perform other tasks while transfer operation
-           is ongoing. */
-        while (HAL_SPI_GetState(spi_handle) != HAL_SPI_STATE_READY);
     }
 
-    if (message->cs_release && !(device->config.mode & RT_SPI_NO_CS)) {
-        HAL_GPIO_WritePin(cs->GPIOx, cs->GPIO_Pin, GPIO_PIN_SET);
-    }
+    if (message->cs_release) stm32_spi_cs_control(device, RT_FALSE);
 
     return message->length;
+}
+
+rt_err_t rt_stm32_spi_transfer_async(struct rt_spi_device* device, const void* send_buf, rt_size_t length, rt_stm32_spi_done_cb cb, void* user_data) {
+    if (device == RT_NULL || device->bus == RT_NULL || send_buf == RT_NULL || cb == RT_NULL || length == 0) return -RT_EINVAL;
+
+    struct stm32_spi* spi_drv = rt_container_of(device->bus, struct stm32_spi, spi_bus);
+    SPI_HandleTypeDef* spi_handle = &spi_drv->handle;
+    if ((spi_drv->spi_dma_flag & SPI_USING_TX_DMA_FLAG) == 0 || spi_handle->hdmatx == RT_NULL) return -RT_ENOSYS;
+    if (spi_drv->dma_busy) return -RT_EBUSY;
+
+    rt_size_t frames = length;
+    if (spi_handle->Init.DataSize == SPI_DATASIZE_16BIT) {
+        if (length & 1U) return -RT_EINVAL;
+        frames = length / 2U;
+    }
+    if (frames > 65535U || !stm32_spi_dma_buf_accessible(spi_handle, send_buf, length)) return -RT_EINVAL;
+    if (spi_handle->hdmatx->Init.MemDataAlignment == DMA_MDATAALIGN_HALFWORD && (length & 1U)) return -RT_EINVAL;
+
+    stm32_spi_dcache_clean(send_buf, length);
+    stm32_spi_cs_control(device, RT_TRUE);
+    spi_drv->async_cb = cb;
+    spi_drv->async_user = user_data;
+    spi_drv->async_dev = device;
+    spi_drv->dma_busy = RT_TRUE;
+
+    HAL_StatusTypeDef state = HAL_SPI_Transmit_DMA(spi_handle, (const uint8_t*)send_buf, (uint16_t)frames);
+    if (state != HAL_OK) {
+        spi_drv->dma_busy = RT_FALSE;
+        spi_drv->async_cb = RT_NULL;
+        spi_drv->async_user = RT_NULL;
+        spi_drv->async_dev = RT_NULL;
+        stm32_spi_cs_control(device, RT_FALSE);
+        return -RT_EIO;
+    }
+    return RT_EOK;
 }
 
 static rt_err_t spi_configure(struct rt_spi_device* device, struct rt_spi_configuration* configuration) {
@@ -321,6 +484,7 @@ static int rt_hw_spi_bus_init(void) {
         spi_bus_obj[i].config = &spi_config[i];
         spi_bus_obj[i].spi_bus.parent.user_data = &spi_config[i];
         spi_bus_obj[i].handle.Instance = spi_config[i].Instance;
+        rt_completion_init(&spi_bus_obj[i].cpt);
 
         if (spi_bus_obj[i].spi_dma_flag & SPI_USING_RX_DMA_FLAG) {
             /* Configure the DMA handler for Transmission process */
@@ -674,6 +838,24 @@ void SPI5_DMA_TX_IRQHandler(void) {
     rt_interrupt_leave();
 }
 #endif /* defined(BSP_USING_SPI5) && defined(BSP_SPI_USING_DMA) */
+
+#if defined(SOC_SERIES_STM32H7) && defined(BSP_USING_SPI6)
+void rt_stm32_spi6_irq_handler(void) {
+    rt_interrupt_enter();
+    HAL_SPI_IRQHandler(&spi_bus_obj[SPI6_INDEX].handle);
+    rt_interrupt_leave();
+}
+
+void BDMA_Channel0_IRQHandler(void) {
+    rt_interrupt_enter();
+    if (spi_bus_obj[SPI6_INDEX].handle.hdmatx != RT_NULL) {
+        HAL_DMA_IRQHandler(spi_bus_obj[SPI6_INDEX].handle.hdmatx);
+    } else {
+        HAL_DMA_IRQHandler(&spi_bus_obj[SPI6_INDEX].dma.handle_tx);
+    }
+    rt_interrupt_leave();
+}
+#endif
 
 #if defined(BSP_USING_SPI6) && defined(BSP_SPI6_RX_USING_DMA)
 /**

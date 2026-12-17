@@ -34,7 +34,7 @@
   *  - LV_STDLIB_RTTHREAD
   *  - LV_STDLIB_CUSTOM: Custom (implemented externally)
   */
-#define LV_USE_STDLIB_MALLOC LV_STDLIB_BUILTIN
+#define LV_USE_STDLIB_MALLOC LV_STDLIB_RTTHREAD
 
   /** String functions source
    *  Possible values:
@@ -43,7 +43,7 @@
    *  - LV_STDLIB_RTTHREAD: RT-Thread (rt_memcpy/rt_memset/rt_strlen/rt_strcpy)
    *  - LV_STDLIB_CUSTOM: Custom (implemented externally)
    */
-#define LV_USE_STDLIB_STRING LV_STDLIB_BUILTIN
+#define LV_USE_STDLIB_STRING LV_STDLIB_RTTHREAD
 
    /** Sprintf functions source
     *  Possible values:
@@ -52,11 +52,11 @@
     *  - LV_STDLIB_RTTHREAD: RT-Thread (rt_vsnprintf)
     *  - LV_STDLIB_CUSTOM: Custom (implemented externally)
     */
-#define LV_USE_STDLIB_SPRINTF LV_STDLIB_BUILTIN
+#define LV_USE_STDLIB_SPRINTF LV_STDLIB_RTTHREAD
 
 #if LV_USE_STDLIB_MALLOC == LV_STDLIB_BUILTIN
     /** Size of the pool `lv_malloc()` allocates from. Needs to be at least 2kB (2048). */
-#define LV_MEM_SIZE (128U * 1024U) 
+#define LV_MEM_SIZE (160U * 1024U) 
 
 /** Place the pool at a fixed address instead of allocating it as a normal array.
  *  0: unused.
@@ -101,7 +101,7 @@
   *  - LV_OS_SDL2
   *  - LV_OS_CUSTOM
   */
-#define LV_USE_OS LV_OS_NONE
+#define LV_USE_OS LV_OS_RTTHREAD
 
 #if LV_USE_OS == LV_OS_CUSTOM
   /** Custom OS include header */

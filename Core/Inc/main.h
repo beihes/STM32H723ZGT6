@@ -61,10 +61,10 @@ void Error_Handler(void);
 /* Private defines -----------------------------------------------------------*/
 #define LED_BLUE_Pin GPIO_PIN_7
 #define LED_BLUE_GPIO_Port GPIOG
-#define SPI6_DC_Pin GPIO_PIN_8
-#define SPI6_DC_GPIO_Port GPIOG
 #define SPI6_BL_Pin GPIO_PIN_12
 #define SPI6_BL_GPIO_Port GPIOG
+#define SPI6_DC_Pin GPIO_PIN_15
+#define SPI6_DC_GPIO_Port GPIOG
 
 /* USER CODE BEGIN Private defines */
 
